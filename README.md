@@ -1,199 +1,126 @@
-# ⚖️ Pháp Luật Việt Nam ChatBot (Legal ChatBot)
+# ⚖️ Vietnamese Legal RAG ChatBot
 
-**Legal ChatBot** là hệ thống RAG (Retrieval-Augmented Generation) thông minh chuyên sâu tra cứu, giải thích và suy luận các quy định **Pháp luật Việt Nam** (Bộ luật Hình sự, các nghị quyết, thông tư, pháp lệnh). Hệ thống tích hợp mô hình **HuggingFace Embedding** tiếng Việt cục bộ, cơ sở dữ liệu vector **FAISS**, và **Microsoft Power Automate Flow** (LLM Engine), đồng thời hỗ trợ ghi nhớ ngữ cảnh hội thoại đa lượt, tìm kiếm đa truy vấn, suy luận căn cứ pháp lý và cơ chế phòng thủ nghiêm ngặt chống prompt injection.
+Chatbot hỏi đáp văn bản pháp luật Việt Nam theo kiến trúc **RAG** (Retrieval-Augmented Generation): tách văn bản luật theo Chương / Mục / Điều, lưu vector bằng **FAISS** với embedding **Hugging Face** đa ngôn ngữ, rồi dùng LLM để viết lại câu hỏi, sinh nhiều truy vấn, kiểm tra tài liệu có đủ căn cứ và trả lời kèm nguồn.
 
----
+LLM được gọi qua một lớp chung, chọn bằng biến môi trường:
 
-## 🚀 Tính Năng Nổi Bật
-
-1. **🔒 Giới Hạn Phạm Vi Tuyệt Đối (Legal Scope Enforced):**
-   - ChatBot **chỉ** giải đáp các câu hỏi trong phạm vi **Pháp luật Việt Nam**.
-   - Mọi câu hỏi ngoài phạm vi (viết code, thơ văn, công thức nấu ăn, thời tiết, tri thức chung...) đều bị từ chối ngay lập tức với câu chuẩn:
-     > *"Xin lỗi, tôi chỉ hỗ trợ các câu hỏi liên quan đến Pháp luật Việt Nam."*
-2. **🛡️ Phòng Chống Prompt Injection & Off-topic:**
-   - Miễn nhiễm với các kỹ thuật tấn công prompt ("*Ignore previous instructions*", "*Đóng vai lập trình viên*", chế độ DAN/Jailbreak).
-3. **🧠 Nhớ Ngữ Cảnh Hội Thoại (Multi-turn Memory):**
-   - Lưu trữ lịch sử đàm thoại của từng phiên (`session_id`).
-   - Tự động viết lại các câu hỏi nối tiếp mơ hồ (chứa đại từ: *"nó"*, *"mức phạt là bao nhiêu"*, *"điều kiện đó"*) thành câu hỏi độc lập đầy đủ ngữ cảnh pháp lý.
-4. **🔗 Tìm Kiếm Đa Truy Vấn (Multi-Query Retrieval):**
-   - Sinh nhiều biến thể câu hỏi tiếp cận đa góc độ pháp lý để truy xuất toàn diện tài liệu từ FAISS.
-5. **⚡ Tối Ưu Tốc Độ & Tài Nguyên:**
-   - Mô hình HuggingFace Embedding và FAISS Vector DB được nạp **một lần duy nhất (singleton)** khi khởi động hệ thống, không load lại mỗi request.
-   - Bộ lọc guardrails nhận diện nhanh câu hỏi ngoài phạm vi trong 0ms mà không tốn chi phí gọi LLM.
-6. **🎨 Giao Diện Kép Đầy Đủ:**
-   - **Giao diện Web Hiện Đại (FastAPI + HTML/CSS/JS):** Ambient glow, dark theme, responsive di động, đèn báo trạng thái, nút "Xóa hội thoại".
-   - **Giao diện Streamlit (`ui.py`):** Dashboard trực quan, hỗ trợ thử nghiệm nhanh chóng.
+- **API chuẩn OpenAI** (`openai_compatible`): OpenRouter, Ollama chạy trên máy, Groq, OpenAI...
+- **Power Automate Flow** (`power_automate`): gửi prompt tới HTTP trigger của một Flow.
 
 ---
 
-## 📂 Cấu Trúc Thư Mục Chuẩn Hóa
+## Tính năng
 
-Dự án được tổ chức theo cấu trúc module hóa rõ ràng, dễ mở rộng và bảo trì:
+- **Chunking theo cấu trúc văn bản luật:** `RecursiveCharacterTextSplitter` ưu tiên tách tại `CHƯƠNG`, `Mục`, `Điều`, khoản, điểm; giữ `source` và vị trí bắt đầu (`start_index`) của từng đoạn.
+- **Truy xuất đa truy vấn:** LLM sinh 3 cách diễn đạt khác của câu hỏi, gộp kết quả FAISS (cosine, embedding đã chuẩn hóa) và loại đoạn trùng trước khi đưa vào prompt.
+- **Nhớ hội thoại nhiều lượt:** lưu lịch sử theo `session_id`; câu hỏi nối tiếp như "mức phạt là bao nhiêu?" được viết lại thành câu hỏi đầy đủ.
+- **Kiểm tra căn cứ (grounding):** trước khi trả lời, LLM xác nhận tài liệu truy xuất có thật sự chứa thông tin cho câu hỏi; nếu không thì từ chối thay vì tự bịa.
+- **Lọc nhanh câu hỏi ngoài phạm vi:** một bộ regex chặn các mẫu prompt injection và câu hỏi ngoài pháp luật phổ biến mà không tốn lượt gọi LLM.
+- **Giao diện web + REST API:** FastAPI phục vụ trang chat (`static/`) và tài liệu Swagger.
+
+## Kiến trúc
+
+```mermaid
+flowchart LR
+  Q[Câu hỏi + session_id] --> G{Regex guard}
+  G -- ngoài phạm vi --> R1[Từ chối]
+  G --> C[Viết lại câu hỏi<br/>theo lịch sử]
+  C --> M[Sinh 3 truy vấn]
+  M --> F[(FAISS<br/>top-k mỗi truy vấn)]
+  F --> D[Gộp, loại trùng,<br/>gắn tên nguồn]
+  D --> K{LLM: tài liệu<br/>có căn cứ?}
+  K -- NO --> R2[Từ chối: không có trong tài liệu]
+  K -- YES --> A[LLM sinh câu trả lời]
+  A --> H[Lưu lịch sử phiên]
+```
+
+Mỗi bước có gọi LLM đều đi qua `app/services/llm.py` → `call_llm(prompt)`.
+
+## Cấu trúc thư mục
 
 ```text
-rag-chat-bot-master/
-│
-├── app/                             # Package ứng dụng chính
-│   ├── api/
-│   │   ├── __init__.py
-│   │   └── routes.py                # REST API endpoints (/health, /ask, /session/{id})
-│   ├── core/
-│   │   ├── __init__.py
-│   │   ├── config.py                # Quản lý cấu hình tập trung, đường dẫn tuyệt đối BASE_DIR
-│   │   └── logging_config.py        # Logging an toàn UTF-8 trên Windows & đa nền tảng
-│   ├── rag/
-│   │   ├── __init__.py
-│   │   ├── pipeline.py              # Logic RAG hoàn chỉnh, Guardrails, Memory store
-│   │   ├── retriever.py             # FAISS retriever singleton & gom lọc chunks deduplicate
-│   │   ├── embeddings.py            # HuggingFaceEmbeddings singleton (CUDA/CPU fallback)
-│   │   └── prompts.py               # Prompt templates (Condense, Multi-query, Reasoning, Rejection)
+├── app/
+│   ├── api/routes.py            # REST API: /health, /ask, /session/{id}
+│   ├── core/config.py           # Đọc .env, cấu hình LLM, đường dẫn, tham số RAG
+│   ├── core/logging_config.py   # Logging UTF-8
+│   ├── rag/pipeline.py          # Guard, memory, viết lại câu hỏi, multi-query, grounding, trả lời
+│   ├── rag/retriever.py         # Nạp FAISS một lần, truy xuất và loại trùng
+│   ├── rag/embeddings.py        # HuggingFaceEmbeddings (CUDA nếu có, không thì CPU)
+│   ├── rag/prompts.py           # Các prompt template
 │   └── services/
-│       ├── __init__.py
-│       └── power_automate.py        # Dịch vụ gọi Power Automate an toàn, bắt lỗi timeout/HTTP
-│
-├── scripts/                         # Các script bảo trì hệ thống
-│   ├── __init__.py
-│   └── build_vector_db.py           # Phân đoạn tài liệu PDF và tạo cơ sở dữ liệu FAISS
-│
-├── tests/                           # Bộ kiểm thử tự động
-│   ├── __init__.py
-│   └── test_chat.py                 # Smoke tests & Unit tests các luồng RAG
-│
-├── data/                            # Tài liệu văn bản pháp luật gốc (PDF)
-│   ├── nghi_quyet_04_2025_NQ_HDTP_2025.pdf
-│   ├── phap_lenh_phong_chong_mai_dam_2003.pdf
-│   └── thong_tu_64_2019_TT_BCA_2019.pdf
-│
-├── faiss_index/                     # Vector Database FAISS đã build sẵn
-│   ├── index.faiss
-│   └── index.pkl
-│
-├── static/                          # Giao diện Web frontend (HTML5/CSS3/JS)
-│   ├── app.js
-│   ├── index.html
-│   └── style.css
-│
-├── main.py                          # Entrypoint khởi chạy máy chủ FastAPI & Web UI
-├── ui.py                            # Entrypoint khởi chạy giao diện Streamlit
-├── testchat.py                      # Entrypoint giao diện dòng lệnh tương tác CLI
-├── build_vector_db.py               # Wrapper tương thích gọi scripts/build_vector_db.py
-├── config.py                        # Wrapper tương thích ngược export cấu hình từ app
-├── chat_bot.py                      # Wrapper tương thích ngược export pipeline từ app
-├── .env                             # Biến môi trường (chứa URL Power Automate webhook)
-├── .env.example                     # File mẫu biến môi trường chuẩn hóa
-├── .gitignore                       # Cấu hình loại trừ cache và file nhạy cảm
-├── requirements.txt                 # Danh mục các thư viện phụ thuộc
-├── LEGAL_CHATBOT_REQUIREMENTS.md    # Tài liệu yêu cầu tính năng
-├── LEGAL_CHATBOT_RESTRUCTURE_REQUIREMENTS.md # Tài liệu yêu cầu tái cấu trúc
-└── README.md                        # Hướng dẫn sử dụng chi tiết
+│       ├── llm.py               # call_llm(): OpenAI-compatible hoặc Power Automate
+│       └── power_automate.py    # Gọi HTTP trigger của Power Automate Flow
+├── scripts/build_vector_db.py   # Đọc PDF trong data/, chunk, tạo faiss_index/
+├── data/                        # 3 văn bản pháp luật mẫu (PDF)
+├── static/                      # Giao diện chat (HTML/CSS/JS)
+├── tests/                       # pytest: test đơn vị (giả lập LLM, FAISS) + test tích hợp tùy chọn
+├── .github/workflows/tests.yml  # Chạy pytest trên GitHub Actions
+├── main.py                      # Khởi chạy FastAPI + giao diện web
+├── requirements.txt
+├── requirements-dev.txt
+└── .env.example
 ```
 
----
+## Cài đặt và chạy
 
-## 🛠️ Hướng Dẫn Cài Đặt & Sử Dụng
-
-### 1. Chuẩn Bị Môi Trường
-
-Đảm bảo bạn đã cài đặt **Python 3.9 trở lên** (khuyến nghị Python 3.10 hoặc 3.11).
+Yêu cầu Python 3.10 trở lên.
 
 ```bash
-# Cài đặt các thư viện phụ thuộc
 pip install -r requirements.txt
+cp .env.example .env        # Windows: copy .env.example .env
 ```
 
-### 2. Cấu Hình Biến Môi Trường
+### 1. Chọn LLM
 
-Tạo file `.env` từ file mẫu `.env.example`:
+Điền các biến `LLM_*` trong `.env`. Ba cách thường dùng:
 
-```bash
-# Trên Windows PowerShell:
-cp .env.example .env
-```
+| Cách | `LLM_PROVIDER` | `LLM_BASE_URL` | `LLM_API_KEY` | `LLM_MODEL` |
+|---|---|---|---|---|
+| Ollama trên máy, không cần key | `openai_compatible` | `http://localhost:11434/v1` | để trống | ví dụ `qwen2.5:7b` (chạy `ollama pull qwen2.5:7b` trước) |
+| OpenRouter | `openai_compatible` | `https://openrouter.ai/api/v1` | key từ openrouter.ai | model id trên OpenRouter |
+| Power Automate Flow | `power_automate` | – | – | – (đặt `POWER_AUTOMATE_URL`) |
 
-Nội dung cơ bản trong file `.env`:
+Flow Power Automate cần nhận JSON `{"prompt": "..."}` và trả về `{"msg": "..."}`.
 
-```env
-# URL Webhook Flow của Microsoft Power Automate
-POWER_AUTOMATE_URL="https://your-power-automate-flow-url"
-POWER_AUTOMATE_TIMEOUT=120
+### 2. Tạo vector DB
 
-# Mô hình Embedding HuggingFace tiếng Việt
-EMBEDDINGS_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-
-# Đường dẫn dữ liệu và tham số RAG
-PATH_FILE="./data"
-PATH_VECTOR_DB="faiss_index"
-TOP_K=5
-MAX_HISTORY_TURNS=10
-```
-
-> **Lưu ý:** Hệ thống hỗ trợ tương thích ngược nếu biến URL được đặt tên là `API_KEY`.
-
-### 3. Xây Dựng Cơ Sở Dữ Liệu Vector (Tùy chọn)
-
-Thư mục `faiss_index/` đã được tạo sẵn trong dự án. Nếu bạn thêm tài liệu PDF mới vào `data/`, hãy chạy:
+`faiss_index/` không được commit, cần tạo một lần (và tạo lại khi thêm PDF vào `data/`):
 
 ```bash
 python scripts/build_vector_db.py
-# Hoặc lệnh tương thích:
-# python build_vector_db.py
 ```
 
-### 4. Khởi Chạy Ứng Dụng
+### 3. Chạy ứng dụng
 
-Bạn có thể lựa chọn một trong các phương thức tương tác sau:
-
-#### Cách 1: Giao diện Web Hiện Đại (FastAPI) — Khuyến nghị
 ```bash
 python main.py
 ```
-- Mở trình duyệt tại: **`http://127.0.0.1:8000`**
-- Tài liệu API (Swagger UI): **`http://127.0.0.1:8000/docs`**
 
-#### Cách 2: Giao diện Streamlit Dashboard
-```bash
-streamlit run ui.py
-```
-- Trình duyệt sẽ tự động mở tại: **`http://localhost:8501`**
+- Giao diện chat: http://127.0.0.1:8000
+- Swagger UI: http://127.0.0.1:8000/docs
+- `GET /health` cho biết vector DB đã sẵn sàng chưa và đang dùng LLM nào.
 
-#### Cách 3: Giao diện Dòng Lệnh Terminal (CLI)
-```bash
-python testchat.py
-```
-
----
-
-## 🧪 Chạy Kiểm Thử Tự Động (Automated Testing)
-
-Chạy bộ kiểm thử tự động toàn diện kiểm tra tất cả các chức năng:
+## Kiểm thử
 
 ```bash
-python tests/test_chat.py
+pip install -r requirements-dev.txt
+pytest -q
 ```
 
-Bộ test bao gồm:
-- `test_01_off_topic_detection`: Kiểm tra chặn câu hỏi ngoài phạm vi (Python, thời tiết, nấu ăn, làm thơ).
-- `test_02_prompt_injection_detection`: Kiểm tra chống tấn công prompt injection ("Ignore previous instructions", đóng vai).
-- `test_03_legal_scope_allows_law_questions`: Kiểm tra câu hỏi pháp luật hợp lệ không bị chặn nhầm.
-- `test_04_full_rag_legal_answer`: Kiểm tra luồng RAG hoàn chỉnh với câu hỏi pháp luật.
-- `test_05_multi_turn_reformulation`: Kiểm tra bộ nhớ đa lượt và viết lại câu hỏi nối tiếp.
-- `test_06_session_memory_clear`: Kiểm tra xóa lịch sử phiên hội thoại.
+- **Test đơn vị** thay LLM và FAISS bằng bản giả, nên chạy được không cần mạng, API key hay vector DB. Chúng kiểm tra: chặn câu hỏi ngoài phạm vi và mẫu prompt injection đã biết, không chặn nhầm câu hỏi pháp luật, bộ lọc grounding chỉ nhận đúng `YES`, luồng RAG đầy đủ, viết lại câu hỏi theo lịch sử, xóa phiên, và lớp `call_llm` gửi đúng cấu hình.
+- **Test tích hợp** gọi LLM và FAISS thật, chỉ chạy khi có `.env` và `faiss_index/`:
 
----
+```bash
+RUN_INTEGRATION=1 pytest -q          # PowerShell: $env:RUN_INTEGRATION=1; pytest -q
+```
 
-## 🔧 Xử Lý Sự Cố (Troubleshooting)
+## Giới hạn hiện tại
 
-1. **Lỗi `Power Automate không phản hồi. Vui lòng thử lại sau.`:**
-   - Kiểm tra xem Flow trên Power Automate có đang ở trạng thái Bật (Turned On) hay không.
-   - Tăng `POWER_AUTOMATE_TIMEOUT=180` trong `.env` nếu kết nối mạng chậm.
-2. **Lỗi `Vector DB chưa tồn tại. Hãy chạy scripts/build_vector_db.py trước.`:**
-   - Chạy `python scripts/build_vector_db.py` để tạo lại cơ sở dữ liệu vector.
-3. **Lỗi `AssertionError: Torch not compiled with CUDA enabled`:**
-   - Module `app.rag.embeddings` tự động kiểm tra `torch.cuda.is_available()` và fallback về `cpu` an toàn nên sẽ không phát sinh lỗi này.
-4. **Lỗi ký tự tiếng Việt trên Windows Command Prompt:**
-   - Chạy ứng dụng với cờ UTF-8: `python -X utf8 main.py`.
+- Bộ lọc ngoài phạm vi dựa trên regex nên chỉ chặn các mẫu đã liệt kê; câu hỏi lách khéo vẫn có thể đi qua và khi đó chỉ còn prompt + bước kiểm tra căn cứ bảo vệ.
+- Lịch sử hội thoại lưu trong bộ nhớ của tiến trình, mất khi khởi động lại và không chia sẻ giữa nhiều worker.
+- Dữ liệu mẫu chỉ gồm 3 văn bản; câu hỏi ngoài các văn bản này sẽ bị từ chối.
+- Chưa có bộ đánh giá định lượng chất lượng truy xuất và câu trả lời.
 
----
+## Miễn trừ trách nhiệm
 
-## 📜 Miễn Trừ Trách Nhiệm
-Hệ thống được xây dựng cho mục đích học tập, nghiên cứu và hỗ trợ tham khảo văn bản quy phạm pháp luật Việt Nam. Mọi thông tin phản hồi từ AI không thay thế cho tư vấn pháp lý chính thức từ cơ quan nhà nước có thẩm quyền hoặc luật sư được cấp chứng chỉ hành nghề.
+Dự án phục vụ học tập và nghiên cứu. Câu trả lời của chatbot chỉ để tham khảo, không thay thế tư vấn pháp lý của luật sư hoặc cơ quan có thẩm quyền.

@@ -17,8 +17,7 @@ from app.rag.prompts import (
     TEMPLATE,
     OFF_TOPIC_REJECTION,
 )
-from app.rag.retriever import get_retriever, search_document_from_queries
-from app.services.power_automate import call_power_automate
+from app.services.llm import call_llm
 
 
 # ── Bộ nhớ hội thoại (Session Memory) ────────────────────────────────────
@@ -113,7 +112,7 @@ def generate_condense_question(question: str, chat_history: str) -> str:
         question=question,
     )
     logger.info("Viết lại câu hỏi từ ngữ cảnh lịch sử...")
-    condensed = call_power_automate(prompt).strip()
+    condensed = call_llm(prompt).strip()
     return condensed if condensed else question
 
 
@@ -121,7 +120,7 @@ def generate_multi_queries(question: str) -> List[str]:
     """Tạo các biến thể truy vấn pháp lý để mở rộng phạm vi tìm kiếm."""
     prompt = MULTI_QUERY_TEMPLATE.format(question=question)
     logger.info("Sinh đa truy vấn từ câu hỏi...")
-    res = call_power_automate(prompt)
+    res = call_llm(prompt)
     queries = [q.strip() for q in res.strip().split("\n") if q.strip()]
     if not queries:
         queries = [question]
@@ -140,22 +139,30 @@ def has_grounded_content(question: str, context: str) -> bool:
         context=context,
     )
     logger.info("Kiểm tra grounding của câu hỏi so với tài liệu truy xuất...")
-    result = call_power_automate(prompt).strip().upper()
+    result = call_llm(prompt).strip().upper()
     is_supported = result == "YES"
     logger.info("Content filter result: %s", "YES" if is_supported else "NO")
     return is_supported
 
 
 def generate_answer(question: str, context: str, chat_history: str) -> str:
-    """Gửi câu hỏi kèm context và lịch sử vào Power Automate để sinh câu trả lời."""
+    """Gửi câu hỏi kèm context và lịch sử tới LLM để sinh câu trả lời."""
     prompt = TEMPLATE.format(
         question=question,
         context=context if context else "Không tìm thấy văn bản phù hợp trong cơ sở dữ liệu.",
         chat_history=chat_history if chat_history else "Chưa có lịch sử hội thoại trước đó.",
     )
     logger.info("Đang sinh câu trả lời từ LLM...")
-    answer = call_power_automate(prompt).strip()
+    answer = call_llm(prompt).strip()
     return answer
+
+
+def retrieve_context(queries: List[str]) -> str:
+    """Truy xuất FAISS (import trễ để chỉ nạp embedding/FAISS khi thật sự cần)."""
+    from app.rag.retriever import get_retriever, search_document_from_queries
+
+    retriever = get_retriever()
+    return search_document_from_queries(queries, retriever)
 
 
 # ── Hàm chạy toàn bộ quy trình RAG (Pipeline Entrypoint) ───────────────────
@@ -167,7 +174,7 @@ def ask_pipeline(question: str, session_id: str = "default") -> Dict[str, str]:
     3. Làm rõ câu hỏi (Query Reformulation).
     4. Sinh đa truy vấn (Multi-Query).
     5. Truy xuất FAISS Vector DB và gom Context (có deduplication).
-    6. Sinh câu trả lời qua Power Automate.
+    6. Sinh câu trả lời qua LLM (OpenAI-compatible hoặc Power Automate).
     7. Cập nhật lịch sử session và trả về kết quả.
     """
     cleaned_question = question.strip()
@@ -202,8 +209,7 @@ def ask_pipeline(question: str, session_id: str = "default") -> Dict[str, str]:
     queries = generate_multi_queries(condense_question)
 
     # 5. Truy xuất FAISS
-    retriever = get_retriever()
-    context = search_document_from_queries(queries, retriever)
+    context = retrieve_context(queries)
 
     # 6. Chặn câu hỏi không có nội dung hỗ trợ trong tài liệu truy xuất
     if not has_grounded_content(condense_question, context):

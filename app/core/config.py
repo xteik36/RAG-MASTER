@@ -60,9 +60,35 @@ try:
 except ValueError:
     MAX_HISTORY_TURNS = 10
 
-LLM = os.getenv("LLM", "power-automate")
-API_BASE_URL = os.getenv("API_BASE_URL", "")
+# ── Cấu hình LLM ─────────────────────────────────────────────────────────
+# LLM_PROVIDER:
+#   - "openai_compatible": mọi API theo chuẩn OpenAI Chat Completions
+#     (OpenRouter, Ollama, Groq, Gemini OpenAI-compatible, OpenAI...).
+#   - "power_automate": gửi prompt tới HTTP trigger của Power Automate Flow.
+# Nếu không đặt, chọn power_automate khi đã có POWER_AUTOMATE_URL, ngược lại openai_compatible.
+LLM_PROVIDER = (
+    os.getenv("LLM_PROVIDER")
+    or ("power_automate" if POWER_AUTOMATE_URL else "openai_compatible")
+).strip().lower()
+
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:7b")
+
+try:
+    LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", str(POWER_AUTOMATE_TIMEOUT)))
+except ValueError:
+    LLM_TIMEOUT = 120
+
+try:
+    LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.1"))
+except ValueError:
+    LLM_TEMPERATURE = 0.1
 
 # ── Validate cấu hình cơ bản ──────────────────────────────────────────
-if not POWER_AUTOMATE_URL:
-    logger.warning("CẢNH BÁO: Chưa cấu hình POWER_AUTOMATE_URL hoặc API_KEY trong .env!")
+if LLM_PROVIDER not in {"openai_compatible", "power_automate"}:
+    logger.warning("LLM_PROVIDER='%s' không hợp lệ, dùng 'openai_compatible'.", LLM_PROVIDER)
+    LLM_PROVIDER = "openai_compatible"
+
+if LLM_PROVIDER == "power_automate" and not POWER_AUTOMATE_URL:
+    logger.warning("CẢNH BÁO: LLM_PROVIDER=power_automate nhưng chưa cấu hình POWER_AUTOMATE_URL trong .env!")

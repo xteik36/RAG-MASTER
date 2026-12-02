@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.core.config import (
+    LLM_MODEL,
+    LLM_PROVIDER,
     POWER_AUTOMATE_URL,
     PATH_VECTOR_DB,
     logger,
@@ -35,13 +37,20 @@ class AskResponse(BaseModel):
 # ── Endpoints ────────────────────────────────────────────────────────────
 @router.get("/health", summary="Kiểm tra trạng thái hệ thống")
 async def health_check():
-    """Kiểm tra sức khỏe hệ thống, trạng thái Vector DB và cấu hình Power Automate."""
+    """Kiểm tra sức khỏe hệ thống, trạng thái Vector DB và cấu hình LLM."""
     vector_db_exists = os.path.exists(str(PATH_VECTOR_DB))
-    pa_configured = bool(POWER_AUTOMATE_URL)
+    if LLM_PROVIDER == "power_automate":
+        llm_configured = bool(POWER_AUTOMATE_URL)
+        llm_model = "power-automate-flow"
+    else:
+        llm_configured = bool(LLM_MODEL)
+        llm_model = LLM_MODEL
     return {
         "status": "ok",
         "vector_db_ready": vector_db_exists,
-        "power_automate_configured": pa_configured,
+        "llm_provider": LLM_PROVIDER,
+        "llm_model": llm_model,
+        "llm_configured": llm_configured,
         "service": "Pháp Luật Việt Nam ChatBot",
         "version": "2.0.0",
     }

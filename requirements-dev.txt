@@ -1,0 +1,4 @@
+# Thư viện cho kiểm thử. Test đơn vị không cần torch, langchain hay FAISS.
+pytest>=8.0
+python-dotenv>=1.0.0
+requests>=2.31.0
