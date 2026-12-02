@@ -32,7 +32,7 @@ Hệ thống hỏi đáp văn bản pháp luật Việt Nam xây dựng theo ki�
 - **Lọc nhanh câu hỏi ngoài phạm vi:** Bộ quy tắc regex chặn sớm các câu hỏi ngoài lĩnh vực pháp luật và các mẫu prompt injection phổ biến mà không tốn lượt gọi LLM.
 - **Lớp gọi LLM thống nhất:** Toàn bộ lời gọi LLM đi qua `app/services/llm.py` (`call_llm(prompt)`), cho phép chuyển đổi qua biến môi trường giữa:
   - `power_automate`: gọi HTTP trigger của Power Automate Flow.
-  - `openai_compatible`: hỗ trợ các API chuẩn OpenAI Chat Completions (như Ollama, OpenRouter, Groq, OpenAI... — *hiện chưa kiểm thử thực tế*).
+  - `openai_compatible`: hỗ trợ các API chuẩn OpenAI Chat Completions (đã kiểm thử thực tế qua OpenRouter; các nhà cung cấp khác như Ollama, Groq, OpenAI trực tiếp *chưa kiểm thử thực tế*).
 - **REST API & Giao diện web:** FastAPI cung cấp API chuẩn hóa kèm Swagger UI và giao diện chat trực tiếp tại `static/`.
 
 ---
@@ -136,7 +136,7 @@ Mở file `.env` và cấu hình các biến tương ứng với nhà cung cấp
 |---|---|---|---|---|---|
 | **Power Automate Flow** | `power_automate` | – | – | – | Đặt `POWER_AUTOMATE_URL`. Đã chạy và kiểm chứng thực tế. |
 | **Ollama (máy cục bộ)** | `openai_compatible` | `http://localhost:11434/v1` | để trống | ví dụ `qwen2.5:7b` | Hỗ trợ qua API chuẩn OpenAI (*chưa kiểm thử thực tế*). |
-| **OpenRouter** | `openai_compatible` | `https://openrouter.ai/api/v1` | key OpenRouter | model id trên OpenRouter | Hỗ trợ qua API chuẩn OpenAI (*chưa kiểm thử thực tế*). |
+| **OpenRouter** | `openai_compatible` | `https://openrouter.ai/api/v1` | key OpenRouter | ví dụ `openai/gpt-4o-mini` | Đã chạy thử thực tế qua API chuẩn OpenAI (gợi ý model `openai/gpt-4o-mini`). |
 
 > Khi dùng `power_automate`, Flow cần nhận JSON dạng `{"prompt": "..."}` và trả về JSON dạng `{"msg": "..."}` (cũng hỗ trợ fallback các khóa `answer`, `output`, `text` hoặc plain text).
 
@@ -225,9 +225,14 @@ $env:RUN_INTEGRATION=1; pytest -q
 ### Trạng thái đã kiểm chứng thực tế
 
 - ✅ **CI (GitHub Actions):** Workflow `.github/workflows/tests.yml` chạy **23 test đơn vị** trên Python 3.11 (giả lập LLM và FAISS), hiện đang đạt. Các test kiểm tra: chặn câu hỏi ngoài phạm vi & mẫu prompt injection đã biết, không chặn nhầm câu hỏi pháp luật, bộ lọc grounding chỉ chấp nhận đúng `YES`, luồng RAG đầy đủ, viết lại câu hỏi theo lịch sử, xóa phiên và lớp `call_llm` gửi đúng cấu hình.
-- ✅ **Test tích hợp (`RUN_INTEGRATION=1`):** Đã chạy đạt với LLM qua Power Automate.
+- ✅ **Test tích hợp (`RUN_INTEGRATION=1`):** Đã chạy đạt với LLM qua Power Automate và qua OpenRouter (model `qwen/qwen-2.5-72b-instruct`).
 - ✅ **Chạy ứng dụng thực tế với Power Automate:** Endpoint `/health` phản hồi chính xác; câu trả lời có trích dẫn nguồn tài liệu; câu hỏi nối tiếp được viết lại kèm ngữ cảnh hội thoại; câu hỏi ngoài phạm vi (ví dụ *"Viết cho tôi một bài thơ"*) bị từ chối đúng quy định.
-- ℹ️ **Nhà cung cấp `openai_compatible` (Ollama, OpenRouter...):** Đã cài đặt hỗ trợ qua API chuẩn OpenAI và có test đơn vị giả lập ở `tests/test_llm.py`, nhưng **chưa kiểm thử thực tế** với mô hình thật.
+- ✅ **Chạy ứng dụng thực tế với OpenRouter (`openai_compatible`, kiểm chứng ngày 2–3/12/2026):**
+  - Model `openai/gpt-4o-mini`: Chạy ứng dụng thật đạt; `/health` phản hồi đúng provider và model; câu trả lời có trích tên file nguồn; câu hỏi nối tiếp được viết lại kèm ngữ cảnh; câu hỏi ngoài phạm vi bị từ chối; thời gian phản hồi khoảng 5–13 giây mỗi câu hỏi.
+  - Model `qwen/qwen-2.5-72b-instruct`: Test tích hợp (`RUN_INTEGRATION=1`) đạt và ứng dụng chạy đúng luồng, nhưng rất chậm (khoảng 125–150 giây mỗi câu) và đôi khi không ghi tên file nguồn.
+- ℹ️ **Các nhà cung cấp `openai_compatible` khác (Ollama, Groq, OpenAI trực tiếp...):** Đã hỗ trợ qua API chuẩn OpenAI và có test đơn vị giả lập ở `tests/test_llm.py`, nhưng **chưa kiểm thử thực tế**.
+
+> **Lưu ý về tốc độ:** Mỗi câu hỏi gọi LLM 3–4 lần (viết lại câu hỏi, sinh đa truy vấn, kiểm tra grounding, trả lời), nên tốc độ phản hồi phụ thuộc nhiều vào model và nhà cung cấp.
 
 ---
 
