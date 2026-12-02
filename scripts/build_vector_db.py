@@ -6,7 +6,6 @@ Chạy: python scripts/build_vector_db.py
 import os
 import sys
 from pathlib import Path
-import torch
 
 # Đảm bảo có thể import package app khi chạy trực tiếp từ thư mục bất kỳ
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -15,25 +14,32 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from langchain_community.document_loaders import DirectoryLoader, UnstructuredFileLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
 
-from app.core.config import EMBEDDINGS_MODEL, PATH_FILE, PATH_VECTOR_DB, logger
+from app.core.config import PATH_FILE, PATH_VECTOR_DB, logger
+from app.rag.embeddings import check_index_info, create_embedding_model, write_index_info
 
 
 def chunkings(path_data: str):
-    """Load tất cả PDF trong thư mục và chia nhỏ thành chunks."""
+    """Load tài liệu (PDF, DOCX...) trong thư mục và các folder chủ đề con, rồi chia nhỏ thành chunks."""
     path_data_str = str(path_data)
     logger.info("Đang load tài liệu từ '%s' ...", path_data_str)
     loader = DirectoryLoader(
         path=path_data_str,
-        glob="*.*",
+        glob="**/*.*",  # gồm cả folder chủ đề con (data/hinh_su/, data/dan_su/...)
         loader_cls=UnstructuredFileLoader,
         show_progress=True,
         use_multithreading=True,
     )
     data = loader.load()
+    base = Path(path_data_str).resolve()
+    for doc in data:
+        # Lưu đường dẫn tương đối (vd: hinh_su/bo_luat.pdf) để index không phụ thuộc máy
+        # và giao diện mở đúng file qua /documents/<đường dẫn>.
+        rel = Path(doc.metadata["source"]).resolve().relative_to(base)
+        doc.metadata["source"] = rel.as_posix()
+        doc.metadata["topic"] = rel.parts[0] if len(rel.parts) > 1 else ""
     logger.info("Đã load %d tài liệu.", len(data))
 
     separators = [
@@ -67,6 +73,7 @@ def load_vector_db(
     """Load vector DB từ disk nếu có, nếu không thì tạo mới từ chunks."""
     path_db_str = str(path_vector_db)
     if os.path.exists(path_db_str):
+        check_index_info(path_db_str)
         logger.info("Đang load Vector DB từ '%s' ...", path_db_str)
         vector_db = FAISS.load_local(
             path_db_str,
@@ -83,23 +90,14 @@ def load_vector_db(
             distance_strategy=DistanceStrategy.COSINE,
         )
         vector_db.save_local(path_db_str)
+        write_index_info(path_db_str, vector_db.index.d)
         logger.info("Đã lưu Vector DB tại '%s'.", path_db_str)
     return vector_db
 
 
 def main():
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    logger.info("Sử dụng thiết bị: %s", device)
-
-    embedding_model = HuggingFaceEmbeddings(
-        model_name=EMBEDDINGS_MODEL,
-        model_kwargs={
-            "device": device
-        },
-        encode_kwargs={
-            "normalize_embeddings": True
-        },
-    )
+    # Cùng một cấu hình embedding với lúc truy xuất (EMBEDDINGS_PROVIDER / EMBEDDINGS_MODEL)
+    embedding_model = create_embedding_model()
 
     chunks = chunkings(path_data=PATH_FILE)
 

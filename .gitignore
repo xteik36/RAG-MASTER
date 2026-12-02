@@ -30,3 +30,6 @@ Thumbs.db
 
 # Misc
 .sixth/
+
+# Feedback người dùng (dữ liệu cục bộ)
+logs/

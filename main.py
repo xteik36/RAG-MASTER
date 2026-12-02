@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import (
+    PATH_FILE,
     PATH_VECTOR_DB,
     STATIC_DIR,
     logger,
@@ -64,6 +65,10 @@ app.add_middleware(
 app.include_router(api_router)
 
 # ── Static Files & Frontend ──────────────────────────────────────────────
+# ── Văn bản gốc (PDF) để giao diện mở từ thẻ nguồn trích dẫn ──────────────
+if PATH_FILE.exists():
+    app.mount("/documents", StaticFiles(directory=str(PATH_FILE)), name="documents")
+
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

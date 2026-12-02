@@ -3,7 +3,7 @@ RAG Pipeline hoàn chỉnh: Guardrails, Memory, Reformulation, Multi-Query, Retr
 """
 
 import re
-from typing import Dict, List, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.core.config import (
     MAX_HISTORY_TURNS,
@@ -17,6 +17,7 @@ from app.rag.prompts import (
     TEMPLATE,
     OFF_TOPIC_REJECTION,
 )
+from app.rag.context import build_sources, format_context
 from app.services.llm import call_llm
 
 
@@ -157,79 +158,112 @@ def generate_answer(question: str, context: str, chat_history: str) -> str:
     return answer
 
 
-def retrieve_context(queries: List[str]) -> str:
+def retrieve_chunks(queries: List[str]) -> List[Dict[str, str]]:
     """Truy xuất FAISS (import trễ để chỉ nạp embedding/FAISS khi thật sự cần)."""
-    from app.rag.retriever import get_retriever, search_document_from_queries
+    from app.rag.retriever import get_retriever, search_chunks_from_queries
 
     retriever = get_retriever()
-    return search_document_from_queries(queries, retriever)
+    return search_chunks_from_queries(queries, retriever)
+
+
+# ── Các bước hiển thị cho giao diện (streaming) ─────────────────────────────
+STEP_LABELS = {
+    "reformulate": "Đang hiểu câu hỏi trong ngữ cảnh hội thoại",
+    "multi_query": "Đang mở rộng câu hỏi thành các truy vấn tìm kiếm",
+    "retrieve": "Đang tìm trong văn bản pháp luật",
+    "grounding": "Đang kiểm tra tài liệu có đủ thông tin không",
+    "generate": "Đang soạn câu trả lời",
+}
+
+
+def _step(name: str) -> Dict[str, Any]:
+    return {"type": "step", "step": name, "label": STEP_LABELS[name]}
+
+
+def _result(answer: str, reformulated: str, sources: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    return {
+        "type": "result",
+        "answer": answer,
+        "reformulated_question": reformulated,
+        "sources": sources or [],
+    }
 
 
 # ── Hàm chạy toàn bộ quy trình RAG (Pipeline Entrypoint) ───────────────────
-def ask_pipeline(question: str, session_id: str = "default") -> Dict[str, str]:
+def run_pipeline_events(question: str, session_id: str = "default") -> Iterator[Dict[str, Any]]:
     """
-    Quy trình xử lý đầy đủ câu hỏi của người dùng:
+    Chạy quy trình RAG và phát sự kiện theo từng bước:
+    {"type": "step", ...} trước mỗi bước tốn thời gian, cuối cùng một {"type": "result", ...}.
+
     1. Kiểm tra nhanh tính hợp lệ & phạm vi (Scope & Anti-Injection Guard).
     2. Lấy lịch sử hội thoại của session.
     3. Làm rõ câu hỏi (Query Reformulation).
     4. Sinh đa truy vấn (Multi-Query).
-    5. Truy xuất FAISS Vector DB và gom Context (có deduplication).
-    6. Sinh câu trả lời qua LLM (OpenAI-compatible hoặc Power Automate).
-    7. Cập nhật lịch sử session và trả về kết quả.
+    5. Truy xuất FAISS Vector DB (có deduplication).
+    6. Kiểm tra grounding.
+    7. Sinh câu trả lời qua LLM, kèm danh sách nguồn.
+    8. Cập nhật lịch sử session.
+    Lỗi từ LLM/FAISS được ném ra ngoài để tầng API xử lý.
     """
     cleaned_question = question.strip()
     if not cleaned_question:
-        return {
-            "answer": "Vui lòng nhập câu hỏi cần giải đáp.",
-            "reformulated_question": "",
-        }
+        yield _result("Vui lòng nhập câu hỏi cần giải đáp.", "")
+        return
 
     # 1. Bước phòng thủ phạm vi nhanh (không tốn LLM call)
     if is_obvious_off_topic(cleaned_question):
         logger.info("Phát hiện câu hỏi ngoài phạm vi hoặc Prompt Injection: '%s'", cleaned_question[:50])
-        return {
-            "answer": OFF_TOPIC_REJECTION,
-            "reformulated_question": cleaned_question,
-        }
+        yield _result(OFF_TOPIC_REJECTION, cleaned_question)
+        return
 
     # 2. Lấy lịch sử hội thoại của session
     chat_history = memory_store.get_history_string(session_id)
 
     # 3. Làm rõ câu hỏi
+    if chat_history.strip():
+        yield _step("reformulate")
     condense_question = generate_condense_question(cleaned_question, chat_history)
 
     # Kiểm tra lại lần nữa với câu hỏi đã làm rõ (nếu câu làm rõ bị lái sang off-topic)
     if is_obvious_off_topic(condense_question):
-        return {
-            "answer": OFF_TOPIC_REJECTION,
-            "reformulated_question": condense_question,
-        }
+        yield _result(OFF_TOPIC_REJECTION, condense_question)
+        return
 
     # 4. Sinh đa truy vấn
+    yield _step("multi_query")
     queries = generate_multi_queries(condense_question)
 
     # 5. Truy xuất FAISS
-    context = retrieve_context(queries)
+    yield _step("retrieve")
+    chunks = retrieve_chunks(queries)
+    context = format_context(chunks)
 
     # 6. Chặn câu hỏi không có nội dung hỗ trợ trong tài liệu truy xuất
+    yield _step("grounding")
     if not has_grounded_content(condense_question, context):
         memory_store.add_turn(session_id, cleaned_question, CONTENT_NOT_FOUND_REJECTION)
-        return {
-            "answer": CONTENT_NOT_FOUND_REJECTION,
-            "reformulated_question": condense_question,
-        }
+        yield _result(CONTENT_NOT_FOUND_REJECTION, condense_question)
+        return
 
     # 7. Sinh câu trả lời
+    yield _step("generate")
     answer = generate_answer(condense_question, context, chat_history)
 
     # Chuẩn hóa nếu model trả về phản hồi từ chối hoặc ngoài phạm vi
     if "chỉ hỗ trợ các câu hỏi liên quan đến pháp luật việt nam" in answer.lower():
-        answer = OFF_TOPIC_REJECTION
+        memory_store.add_turn(session_id, cleaned_question, OFF_TOPIC_REJECTION)
+        yield _result(OFF_TOPIC_REJECTION, condense_question)
+        return
 
-    # 8. Lưu vào session memory nếu câu trả lời hợp lệ
+    # 8. Lưu vào session memory
     memory_store.add_turn(session_id, cleaned_question, answer)
+    yield _result(answer, condense_question, build_sources(chunks))
 
-    return {
-        "answer": answer,
-        "reformulated_question": condense_question,
-    }
+
+def ask_pipeline(question: str, session_id: str = "default") -> Dict[str, Any]:
+    """Chạy pipeline không stream, trả về {answer, reformulated_question, sources}."""
+    result: Dict[str, Any] = {}
+    for event in run_pipeline_events(question, session_id):
+        if event["type"] == "result":
+            result = {k: v for k, v in event.items() if k != "type"}
+    return result

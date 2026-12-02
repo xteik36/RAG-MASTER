@@ -12,6 +12,7 @@ import os
 import pytest
 
 from app.rag import pipeline
+from app.rag.context import format_context
 from app.rag.pipeline import ask_pipeline, has_grounded_content, is_obvious_off_topic, memory_store
 from app.rag.prompts import (
     CONDENSE_QUESTION_TEMPLATE,
@@ -21,10 +22,13 @@ from app.rag.prompts import (
     OFF_TOPIC_REJECTION,
 )
 
-LEGAL_CONTEXT = (
-    "[Nguồn: phap_lenh_phong_chong_mai_dam_2003.pdf]\n"
-    "Điều 4. Các hành vi bị nghiêm cấm: mua dâm, bán dâm, chứa mại dâm, tổ chức hoạt động mại dâm."
-)
+LEGAL_CHUNKS = [
+    {
+        "source": "phap_lenh_phong_chong_mai_dam_2003.pdf",
+        "content": "Điều 4. Các hành vi bị nghiêm cấm: mua dâm, bán dâm, chứa mại dâm, tổ chức hoạt động mại dâm.",
+    }
+]
+LEGAL_CONTEXT = format_context(LEGAL_CHUNKS)
 
 
 class FakeLLM:
@@ -58,9 +62,9 @@ def clear_memory():
 def fake_rag(monkeypatch):
     """Thay LLM và FAISS bằng bản giả cho từng test."""
 
-    def install(llm: FakeLLM, context: str = LEGAL_CONTEXT):
+    def install(llm: FakeLLM, chunks=None):
         monkeypatch.setattr(pipeline, "call_llm", llm)
-        monkeypatch.setattr(pipeline, "retrieve_context", lambda queries: context)
+        monkeypatch.setattr(pipeline, "retrieve_chunks", lambda queries: LEGAL_CHUNKS if chunks is None else chunks)
         return llm
 
     return install
@@ -135,7 +139,7 @@ def test_pipeline_refuses_when_documents_do_not_support_question(fake_rag):
 
 
 def test_pipeline_refuses_when_retrieval_is_empty(fake_rag):
-    fake_rag(FakeLLM(grounded="YES"), context="")
+    fake_rag(FakeLLM(grounded="YES"), chunks=[])
     res = ask_pipeline("Những hành vi nào bị nghiêm cấm?", session_id="s2")
     assert res["answer"] == CONTENT_NOT_FOUND_REJECTION
 

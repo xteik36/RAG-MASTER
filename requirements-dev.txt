@@ -1,4 +1,6 @@
-# Thư viện cho kiểm thử. Test đơn vị không cần torch, langchain hay FAISS.
+# Thư viện cho kiểm thử. Test đơn vị không cần torch, langchain hay FAISS (fastapi + httpx cho test API).
 pytest>=8.0
 python-dotenv>=1.0.0
 requests>=2.31.0
+fastapi>=0.100.0
+httpx>=0.27.0

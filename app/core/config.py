@@ -85,7 +85,25 @@ try:
 except ValueError:
     LLM_TEMPERATURE = 0.1
 
+# ── Cấu hình Embedding ─────────────────────────────────────────────────
+# EMBEDDINGS_PROVIDER:
+#   - "huggingface": chạy model sentence-transformers trên máy (mặc định, không cần key).
+#   - "openai_compatible": gọi API /v1/embeddings theo chuẩn OpenAI (OpenAI, Ollama, ...).
+# Đổi provider hoặc model thì phải build lại faiss_index/ (vector của model khác không so sánh được).
+EMBEDDINGS_PROVIDER = os.getenv("EMBEDDINGS_PROVIDER", "huggingface").strip().lower()
+EMBEDDINGS_BASE_URL = os.getenv("EMBEDDINGS_BASE_URL", "http://localhost:11434/v1")
+EMBEDDINGS_API_KEY = os.getenv("EMBEDDINGS_API_KEY", "")
+
+try:
+    EMBEDDINGS_BATCH_SIZE = max(1, int(os.getenv("EMBEDDINGS_BATCH_SIZE", "64")))
+except ValueError:
+    EMBEDDINGS_BATCH_SIZE = 64
+
 # ── Validate cấu hình cơ bản ──────────────────────────────────────────
+if EMBEDDINGS_PROVIDER not in {"huggingface", "openai_compatible"}:
+    logger.warning("EMBEDDINGS_PROVIDER='%s' không hợp lệ, dùng 'huggingface'.", EMBEDDINGS_PROVIDER)
+    EMBEDDINGS_PROVIDER = "huggingface"
+
 if LLM_PROVIDER not in {"openai_compatible", "power_automate"}:
     logger.warning("LLM_PROVIDER='%s' không hợp lệ, dùng 'openai_compatible'.", LLM_PROVIDER)
     LLM_PROVIDER = "openai_compatible"
