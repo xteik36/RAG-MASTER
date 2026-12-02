@@ -1,4 +1,4 @@
-# ⚖️ Vietnamese Legal RAG ChatBot
+# Vietnamese Legal RAG ChatBot
 
 [![tests](https://github.com/xteik36/RAG-MASTER/actions/workflows/tests.yml/badge.svg)](https://github.com/xteik36/RAG-MASTER/actions/workflows/tests.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
